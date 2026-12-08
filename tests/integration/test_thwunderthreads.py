@@ -302,6 +302,21 @@ class ConversationTests(Base):
             self.assertGreater(r["height"], 100)
             self.assertEqual(r["scroll"], 0, "the message itself must not scroll")
 
+    def test_newsletter_fits_even_with_viewport_height_css(self):
+        self.select("news", INBOX_A)
+        self.js("""
+          const browser = convWindow().document.querySelector("li.expanded browser");
+          const pane = browser.contentDocument.getElementById("messagepane");
+          const cell = pane.contentDocument.querySelector("td[height]");
+          const fits = () => pane.contentWindow.scrollMaxY == 0 &&
+            pane.contentWindow.innerHeight >= cell.getBoundingClientRect().height;
+          await waitFor(fits, "the newsletter to fit");
+          cell.height = "1600";
+          await waitFor(fits, "the card to grow with its content");
+          cell.height = "200";
+          await waitFor(() => fits() && pane.contentWindow.innerHeight < 900, "the card to shrink");
+        """)
+
     def test_conversation_scrolls_and_uses_the_full_width(self):
         self.select("r9", INBOX_B)
         result = self.js("""

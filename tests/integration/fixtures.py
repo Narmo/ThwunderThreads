@@ -98,7 +98,9 @@ def build_messages():
         refs.append(name)
     # 7. HTML with a remote image.
     f.msg("news", f"{A}/Inbox", "Newsletter <news@shop.example>", ME, "Autumn sale", h(3), "Autumn sale!",
-          html='<h1 style="color:#c40">Autumn sale</h1><p>Everything <b>-30%</b>.</p><img src="https://example.com/pixel.png" alt="tracker">')
+          html='<style>html, body { height: 100% !important; margin: 0 }</style>'
+               '<h1 style="color:#c40">Autumn sale</h1><table><tr><td height="900">Everything <b>-30%</b>.</td></tr></table>'
+               '<img src="https://example.com/pixel.png" alt="tracker">')
     # 8. Singles; my answer to the hike only carries In-Reply-To.
     f.msg("hike", f"{A}/Inbox", BOB, ME, "Weekend hike", d(5), "Weekend hike - details inside.", read=True)
     f.msg("hike2", f"{A}/Sent", ME, BOB, "Re: Weekend hike", d(5) - h(3), "I'm in!", irt="hike", read=True)

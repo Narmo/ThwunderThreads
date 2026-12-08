@@ -338,6 +338,11 @@ function onMessageLoaded(card) {
       }
     });
   }
+  // A newsletter's 100% height would size the card to its viewport, not its text.
+  const message = doc.getElementById("messagepane")?.contentDocument;
+  for (const element of [message?.documentElement, message?.body]) {
+    element?.style.setProperty("height", "auto", "important");
+  }
   observeSize(card);
   fit(card);
 }
@@ -372,7 +377,7 @@ function observeSize(card) {
     [inner?.defaultView, [inner?.documentElement]],
     [
       doc.defaultView,
-      ["messageHeader", "mail-notification-top", "attachmentView"].map(id =>
+      ["messagepane", "messageHeader", "mail-notification-top", "attachmentView"].map(id =>
         doc.getElementById(id)
       ),
     ],
