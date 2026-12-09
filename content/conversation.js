@@ -277,6 +277,7 @@ function display(card) {
   const source = aboutMessage.dbViewWrapperListener;
   const listener = Object.assign(new IDBViewWrapperListener(), {
     messenger: source.messenger,
+    interactive: source.interactive,
     msgWindow: source.msgWindow,
     threadPaneCommandUpdater: source.threadPaneCommandUpdater,
   });

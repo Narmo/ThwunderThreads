@@ -67,10 +67,18 @@ class ImapTests(ThunderbirdTestCase):
           info.init("imap://127.0.0.1", null, "imap://127.0.0.1", "me", "secret", "", "");
           await Services.logins.addLoginAsync(info);
           const root = MailServices.accounts.findServer("me", "127.0.0.1", "imap").rootFolder;
-          const run = start => new Promise(resolve => start({
-            OnStartRunningUrl() {}, OnStopRunningUrl() { resolve(); },
-          }));
-          await run(l => MailServices.imap.discoverAllFolders(root, l, msgWindow));
+          await new Promise((resolve, reject) => {
+            MailServices.imap.discoverAllFolders(root, {
+              OnStartRunningUrl() {},
+              OnStopRunningUrl(_url, status) {
+                if (Components.isSuccessCode(status)) {
+                  resolve();
+                } else {
+                  reject(new Error("IMAP discovery failed: " + status.toString(16)));
+                }
+              },
+            }, window.msgWindow ?? true);
+          });
           const names = ["Work", "Important", "Sent", "Trash"];
           await waitFor(() => root.getFolderWithFlags(Ci.nsMsgFolderFlags.Inbox) &&
             names.every(n => root.getChildNamed(n)), "the IMAP folders");

@@ -1076,15 +1076,20 @@ function perFolder(hdrs, start) {
   );
 }
 
-function copyByFolder(hdrs, dest, isMove, msgWindow) {
+// Thunderbird 162 replaced the message window argument with an interactive flag.
+function interactionArg(w) {
+  return w.top.msgWindow ?? true;
+}
+
+function copyByFolder(hdrs, dest, isMove, interactive) {
   return perFolder(hdrs, (folder, list, listener) => {
-    MailServices.copy.copyMessages(folder, list, dest, isMove, listener, msgWindow, true);
+    MailServices.copy.copyMessages(folder, list, dest, isMove, listener, interactive, true);
   });
 }
 
-function deleteByFolder(hdrs, permanent, msgWindow) {
+function deleteByFolder(hdrs, permanent, interactive) {
   return perFolder(hdrs, (folder, list, listener) => {
-    folder.deleteMessages(list, msgWindow, permanent, false, listener, !permanent);
+    folder.deleteMessages(list, interactive, permanent, false, listener, !permanent);
     // Deleting for good, or on an IMAP server that doesn't move to the
     // Trash, bypasses the copy service: no callback.
     return !permanent && movesToTrash(folder);
@@ -1102,9 +1107,9 @@ function deleteByFolder(hdrs, permanent, msgWindow) {
  * @param {object} options
  * @param {boolean} options.permanent - Shift+Delete: delete every copy for good.
  * @param {Function} options.rank - hdr => number; the highest moves to Trash.
- * @param {nsIMsgWindow} options.msgWindow - For undo.
+ * @param {boolean|nsIMsgWindow} options.interactive - Native interactive argument or legacy message window.
  */
-async function deleteMessages(recs, { permanent, rank, msgWindow }) {
+async function deleteMessages(recs, { permanent, rank, interactive }) {
   const direct = [];
   const primaries = [];
   const extras = [];
@@ -1126,10 +1131,10 @@ async function deleteMessages(recs, { permanent, rank, msgWindow }) {
     }
   }
   if (direct.length) {
-    await deleteByFolder(direct, permanent, msgWindow);
+    await deleteByFolder(direct, permanent, interactive);
   }
   if (primaries.length) {
-    await deleteByFolder(primaries, false, msgWindow);
+    await deleteByFolder(primaries, false, interactive);
   }
   if (!extras.length) {
     return;
@@ -1152,7 +1157,7 @@ async function deleteMessages(recs, { permanent, rank, msgWindow }) {
     await deleteByFolder(
       safe.map(e => e.hdr),
       true,
-      msgWindow
+      interactive
     );
   }
 }
@@ -1179,13 +1184,13 @@ function deleteOne(w, hdr, permanent) {
   deleteMessages([rec], {
     permanent,
     rank: h => (keyOfHdr(h) == shown ? 1 : 0),
-    msgWindow: w.top.msgWindow,
+    interactive: interactionArg(w),
   }).catch(console.error);
 }
 
 /** @returns {boolean} true if the command was fully handled. */
 function conversationCommand(w, command, args) {
-  const msgWindow = w.top.msgWindow;
+  const interactive = interactionArg(w);
   if (command == "cmd_deleteMessage" || command == "cmd_shiftDeleteMessage") {
     // Like Gmail, trashing a conversation trashes all of it: replies in Sent,
     // archived messages, every copy.
@@ -1200,7 +1205,7 @@ function conversationCommand(w, command, args) {
     deleteMessages(recs, {
       permanent,
       rank: h => (selected.has(keyOfHdr(h)) ? 2 : listed.has(h.folder.URI) ? 1 : 0),
-      msgWindow,
+      interactive,
     }).catch(console.error);
     return true;
   }
@@ -1213,7 +1218,9 @@ function conversationCommand(w, command, args) {
     case "cmd_archive": {
       w.dbViewWrapperListener.threadPaneCommandUpdater.updateNextMessageAfterDelete();
       const archiver = new MessageArchiver();
-      archiver.msgWindow = msgWindow;
+      if (w.top.msgWindow) {
+        archiver.msgWindow = w.top.msgWindow;
+      }
       archiver.archiveMessages([
         ...w.gDBView.getSelectedMsgHdrs(),
         ...siblings,
@@ -1238,7 +1245,7 @@ function conversationCommand(w, command, args) {
         [...w.gDBView.getSelectedMsgHdrs(), ...siblings],
         dest,
         isMove,
-        msgWindow
+        interactive
       ).catch(console.error);
       return true;
     }
