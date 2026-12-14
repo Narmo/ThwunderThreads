@@ -67,14 +67,14 @@ notes. It uses GitHub's built-in token; no extra secrets are needed.
 Bump `manifest.json` and commit it before tagging, for example:
 
 ```sh
-git tag -a v1.5.0 -m "ThwunderThreads 1.5.0"
-git push origin HEAD v1.5.0
+git tag -a v1.6.0 -m "ThwunderThreads 1.6.0"
+git push origin HEAD v1.6.0
 ```
 
 For automatic releases, the tagged commit must include the workflow. Existing
 tags do not trigger it retroactively. If a tag push produces no run, use
 **Actions → Release → Run workflow**, select `master`, and enter the existing
-tag (for example, `v1.5.0`). The manual run builds that tag, not the latest branch.
+tag (for example, `v1.6.0`). The manual run builds that tag, not the latest branch.
 
 This does not publish to addons.thunderbird.net.
 
