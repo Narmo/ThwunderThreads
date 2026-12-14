@@ -32,8 +32,8 @@ class ImapTests(ThunderbirdTestCase):
         jar = greenmail.jar(ARTIFACTS)
         if not jar:
             self.skipTest("GreenMail needs Java and a one-time download")
-        port = free_port()
-        self.server = greenmail.GreenMail(jar, port, ARTIFACTS / "greenmail.log")
+        port, smtp_port = free_port(), free_port()
+        self.server = greenmail.GreenMail(jar, port, smtp_port, ARTIFACTS / "greenmail.log")
         self.addCleanup(self.server.stop)
         g = {n: f"{n}@imap.test" for n in ("g1", "g2", "g3", "g9")}
         g1 = message(g["g1"], CAROL, ME, "Contract draft", d(2), "Here is the contract draft.")
@@ -55,10 +55,12 @@ class ImapTests(ThunderbirdTestCase):
             s + "login_at_startup": False, s + "check_new_mail": False,
             s + "directory-rel": "[ProfD]ImapMail/127.0.0.1", s + "delete_model": 1,
             s + "trash_folder_name": "Trash", s + "using_subscription": False,
-            s + "autosync_offline_stores": False,
+            s + "autosync_offline_stores": False, s + "use_idle": False,
             i + "useremail": "me@imap.test", i + "fullName": "Me Myself", i + "valid": True,
             i + "fcc_folder": f"{IMAP}/Sent", i + "archive_folder": f"{IMAP}/Archives",
-            i + "draft_folder": f"{IMAP}/Drafts",
+            i + "draft_folder": f"{IMAP}/Drafts", i + "smtpServer": "smtp1",
+            "mail.smtpservers": "smtp1", "mail.smtpserver.smtp1.hostname": "127.0.0.1",
+            "mail.smtpserver.smtp1.port": smtp_port, "mail.smtpserver.smtp1.authMethod": 1,
         }
         super().setUp()
         self.ids.update(g)
@@ -102,6 +104,39 @@ class ImapTests(ThunderbirdTestCase):
             cards = self.js(f"await openFolder({q(IMAP + '/' + folder)}); return select({q(self.ids['g2'])});")
             self.assertEqual([c["id"] for c in cards], [self.ids[n] for n in ("g1", "g2", "g3")], folder)
         self.shot("imap")
+
+    def test_server_filed_reply_updates_open_conversation_and_inbox(self):
+        mid = self.js(f"""
+          await openFolder({q(IMAP + '/INBOX')});
+          await select({q(self.ids['g2'])});
+          const hdr = about3().gDBView.hdrForFirstSelectedMessage;
+          const identity = MailServices.accounts.getIdentity("id3");
+          identity.doFcc = false; // The provider files the copy, not Thunderbird.
+          MailServices.compose.OpenComposeWindow(null, hdr, uriOf(hdr), Ci.nsIMsgCompType.Reply,
+            Ci.nsIMsgCompFormat.PlainText, identity, null, false);
+          const win = await waitFor(() => {{
+            const c = Services.wm.getMostRecentWindow("msgcompose");
+            return c?.composeEditorReady && c;
+          }}, "reply editor");
+          const fields = win.gMsgCompose.compFields;
+          win.GetCurrentEditor().insertText("Signed.");
+          win.SendMessage();
+          await waitFor(() => win.closed, "reply sent");
+          return fields.messageId.slice(1, -1);
+        """)
+        # Sent changes on the server after the compose window has closed.
+        reply = message(mid, ME, DAVE, "Re: Contract draft", h(0), "Signed.", refs=[self.ids["g2"]])
+        with self.server.connect() as imap:
+            status, _ = imap.append("Sent", "(\\Seen)", None, reply.replace(b"\n", b"\r\n"))
+            self.assertEqual(status, "OK")
+        result = self.js(f"""
+          await waitFor(() => cards()?.some(c => c.id == {q(mid)}), "sent reply in the reader", 10000);
+          const messages = await conversationLoaded();
+          const w = about3();
+          const row = w.threadTree.getRowAtIndex(w.threadTree.selectedIndex);
+          return [messages.map(c => c.id), row.wtLatestHeader?.messageId, row.querySelector(".wt-count").textContent];
+        """)
+        self.assertEqual(result, [[self.ids["g1"], self.ids["g2"], self.ids["g3"], mid], mid, "4"])
 
     def test_unified_inbox_with_an_imap_inbox_loads(self):
         # The Unified Inbox searches IMAP folders on the server, which can't

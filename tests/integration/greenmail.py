@@ -35,10 +35,11 @@ def jar(cache_dir):
 
 
 class GreenMail:
-    def __init__(self, jar_path, port, log):
+    def __init__(self, jar_path, port, smtp_port, log):
         self.port = port
         self.proc = subprocess.Popen(
             ["java", f"-Dgreenmail.imap.port={port}", "-Dgreenmail.imap.hostname=127.0.0.1",
+             f"-Dgreenmail.smtp.port={smtp_port}", "-Dgreenmail.smtp.hostname=127.0.0.1",
              f"-Dgreenmail.users={USER}:{PASSWORD}", "-jar", str(jar_path)],
             stdout=open(log, "ab"), stderr=subprocess.STDOUT)
         deadline = time.time() + 60

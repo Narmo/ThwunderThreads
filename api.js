@@ -1491,6 +1491,72 @@ function patchMessagePane(w, state) {
  * Listeners.
  */
 
+// SMTP success precedes filing the copy. ProgressStop gives us the actual
+// destination, but also fires for drafts and failed sends.
+const sentIds = new Set();
+
+function observeSend(subject, topic, data) {
+  if (topic == "mail:composeSendSucceeded") {
+    sentIds.add(data);
+    return;
+  }
+  const compose = subject.wrappedJSObject.composeWindow.gMsgCompose;
+  const messageId = compose?.compFields?.messageId;
+  if (!messageId || !sentIds.delete(messageId)) {
+    return;
+  }
+  const folder = sentFolder(compose);
+  if (folder && indexable(folder)) {
+    loadSentCopy(folder, messageId.replace(/^<|>$/g, "")).catch(console.warn);
+  }
+}
+
+function sentFolder(compose) {
+  const uri = compose.savedFolderURI;
+  const saved = uri && MailUtils.getExistingFolder(uri);
+  if (saved && indexable(saved)) {
+    return saved;
+  }
+  // With server-side filing, savedFolderURI can still point at an autosave.
+  for (const server of MailServices.accounts.getServersForIdentity(compose.identity)) {
+    if (server.type == "imap") {
+      const sent = server.rootFolder.getFolderWithFlags(FF.SentMail);
+      if (sent) {
+        return sent;
+      }
+    }
+  }
+  return MailUtils.getExistingFolder(compose.identity.fccFolderURI);
+}
+
+async function loadSentCopy(folder, id) {
+  const lookup = () => folder.msgDatabase?.getMsgHdrForMessageID(id);
+  let hdr = lookup();
+  // An unopened IMAP Sent folder need not be receiving IDLE notifications.
+  // The provider may also file the message a little after SMTP succeeds.
+  if (!hdr && folder.server.type == "imap") {
+    for (const delay of [0, 1000, 3000, 6000]) {
+      await new Promise(resolve => setTimeout(resolve, delay));
+      if (stopped || Services.io.offline) {
+        return;
+      }
+      if (!lookup()) {
+        await MailUtils.updateFolderAsync(folder).catch(console.warn);
+      }
+      if (stopped) {
+        return;
+      }
+      hdr = lookup();
+      if (hdr) {
+        break;
+      }
+    }
+  }
+  if (hdr && !(hdr.flags & Ci.nsMsgMessageFlags.IMAPDeleted)) {
+    maybeAdd(hdr);
+  }
+}
+
 const mfnListener = {
   msgAdded(hdr) {
     maybeAdd(hdr);
@@ -1612,6 +1678,8 @@ this.thwunderthreads = class extends ExtensionCommon.ExtensionAPI {
       folderListener,
       Ci.nsIFolderListener.event | Ci.nsIFolderListener.propertyFlagChanged
     );
+    Services.obs.addObserver(observeSend, "mail:composeSendSucceeded");
+    Services.obs.addObserver(observeSend, "mail:composeSendProgressStop");
     Services.obs.addObserver(debugObserver, "thwunderthreads:debug");
     ExtensionSupport.registerWindowListener(ADDON_ID, {
       chromeURLs: ["chrome://messenger/content/messenger.xhtml"],
@@ -1627,6 +1695,8 @@ this.thwunderthreads = class extends ExtensionCommon.ExtensionAPI {
     }
     registerTerm(null);
     Services.obs.removeObserver(debugObserver, "thwunderthreads:debug");
+    Services.obs.removeObserver(observeSend, "mail:composeSendSucceeded");
+    Services.obs.removeObserver(observeSend, "mail:composeSendProgressStop");
     MailServices.mfn.removeListener(mfnListener);
     MailServices.mailSession.RemoveFolderListener(folderListener);
     ExtensionSupport.unregisterWindowListener(ADDON_ID);
