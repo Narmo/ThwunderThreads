@@ -7,7 +7,8 @@ Gmail-style conversations for Thunderbird 158–162.
 - **One row per conversation** in every message list — folders, the Unified
   Inbox, quick filter results. The row shows the participants
   ("Alice, me, Bob"), the number of messages and is bold while any message of
-  the conversation is unread.
+  the conversation is unread. The date and the ThwunderList preview show the
+  newest message across folders, including your replies in Sent.
 - **The whole conversation in the message pane**, oldest first: replies from
   Sent, archived messages, other accounts. A message stored in several folders
   (Gmail labels over IMAP, filters copying mail, one mail to two accounts) is
@@ -107,8 +108,8 @@ mbox files on disk are parsed: a message that disappeared fails the test.
   platforms follow.
 - Gmail labels are tested with a real IMAP server holding copies in several
   folders, not against Gmail itself.
-- With a quick filter, a conversation is listed when its newest message in the
-  list matches the filter.
+- Thunderbird sorts and filters by the newest message in the list's folders.
+  A reply in Sent can update an Inbox row without moving it.
 - Lists are flat while the add-on is active (Thunderbird's threads are
   ignored); disabling the add-on restores each folder's own view settings.
 - Undo works like Thunderbird's own operations across folders: one step per

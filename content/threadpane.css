@@ -22,6 +22,12 @@
   margin-inline-end: auto;
 }
 
+/* The count replaces the reply arrow, not the forward or redirect indicators. */
+#threadTree .wt-count ~ .state.replied,
+#threadTree tr:has(.wt-count) .subject-line img[data-l10n-id="threadpane-message-replied"] {
+  display: none !important;
+}
+
 tr.selected:focus-within .wt-count,
 [is="tree-view-table-body"]:focus-within > tr.selected .wt-count {
   color: inherit;

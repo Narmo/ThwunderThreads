@@ -598,6 +598,34 @@ class LiveTests(Base):
         self.assertTrue(state["cards"][-1]["expanded"])
         self.assertTrue(state["cards"][-2]["expanded"], "what was open stays open")
 
+    def test_sent_reply_updates_inbox_card_without_replacing_its_head(self):
+        message = eml(self.fixture, "k5", ME, ALICE, "Re: Project kickoff", h(0), "See you on Monday!",
+                      refs=["k4"], read=True)
+        result = self.js(f"""
+          await openFolder({q(INBOX_A)});
+          const w = about3();
+          const head = hdrOf({q(INBOX_A)}, {q(self.ids["k4"])});
+          head.orFlags(Ci.nsMsgMessageFlags.Replied);
+          w.threadTree.invalidate();
+          await settle();
+          await copyIn({q(SENT_A)}, {q(message.decode())});
+          const row = await waitFor(() => {{
+            const r = w.threadTree.getRowAtIndex(rows().findIndex(m => m.id == head.messageId));
+            return r?.querySelector(".wt-count")?.textContent == "5" && r;
+          }}, "the Inbox card to include the new Sent reply");
+          const preview = row.wtLatestHeader.messageId;
+          const date = row.dateLine.textContent;
+          const replied = row.dataset.properties.split(" ").includes("replied");
+          const arrow = w.getComputedStyle(row.querySelector(".state.replied")).display;
+          await openFolder({q(SENT_A)});
+          const sent = w.threadTree.getRowAtIndex(rows().findIndex(m => m.id == {q(self.ids["k5"])}));
+          return {{ preview, date, replied, arrow, sentDate: sent.dateLine.textContent }};
+        """)
+        self.assertEqual(self.name(result["preview"]), "k5")
+        self.assertEqual(result["date"], result["sentDate"])
+        self.assertTrue(result["replied"])
+        self.assertEqual(result["arrow"], "none")
+
     def test_late_reply_merges_two_rows(self):
         self.assertTrue({"trip1", "trip3"} <= set(self.heads(INBOX_A)))
         message = eml(self.fixture, "trip2", ME, CAROL, "Re: Trip to Lisbon", d(7) + h(12), "Yes, let's go!",

@@ -473,8 +473,13 @@ function searchLocally(session) {
 function patch(state, obj, name, make) {
   const orig = obj[name];
   const own = Object.hasOwn(obj, name);
-  obj[name] = make(orig);
+  const patched = make(orig);
+  obj[name] = patched;
   state.undo.push(() => {
+    // Another add-on may have wrapped our fillRow in the meantime.
+    if (obj[name] !== patched) {
+      return;
+    }
     if (own) {
       obj[name] = orig;
     } else {
@@ -641,6 +646,9 @@ function observeChange(touched, mutate) {
   views.forEach((v, i) => {
     if (core.headsReplaced(before[i], index.headKeys(after, v.ctx))) {
       scheduleRefresh(v.w);
+    } else if (before[i].size) {
+      // A reply in Sent changes the Inbox card but not its folder-local head.
+      v.w.threadTree?.invalidate();
     }
   });
   for (const [w, state] of hooked) {
@@ -767,20 +775,38 @@ function person(author) {
   return p;
 }
 
-function conversationInfo(hdr) {
+const timeFormat = new Services.intl.DateTimeFormat(undefined, {
+  timeStyle: "short",
+});
+const dateTimeFormat = new Services.intl.DateTimeFormat(undefined, {
+  dateStyle: "short",
+  timeStyle: "short",
+});
+
+function rowDate(hdr) {
+  const date = new Date(hdr.date / 1000);
+  return date.toDateString() == new Date().toDateString()
+    ? timeFormat.format(date)
+    : dateTimeFormat.format(date);
+}
+
+function conversationInfo(hdr, folders) {
   const rec = hdr?.messageId && index.recs.get(hdr.messageId);
   if (!rec) {
     return null;
   }
   const members = index.visibleMembers(rec);
+  let latest = null;
   let unread = false;
+  for (let i = members.length - 1; i >= 0 && !unread; i--) {
+    const h = memberHeader(members[i], hdr, folders);
+    if (h) {
+      latest ??= h;
+      unread = !h.isRead;
+    }
+  }
   const seen = new Map();
   for (const m of members) {
-    if (!unread) {
-      const loc = m.locs.find(l => !l.hidden);
-      const h = loc && hdrFor(m, loc);
-      unread = !!h && !h.isRead;
-    }
     const p = person(m.author);
     if (!seen.has(p.key)) {
       seen.set(p.key, p);
@@ -788,23 +814,20 @@ function conversationInfo(hdr) {
   }
   return {
     count: members.length,
+    latest: latest === hdr ? null : latest,
+    subject: hdr.mime2DecodedSubject,
     unread,
     names: core.formatPeople([...seen.values()], ME_LABEL),
   };
 }
 
 function rowInfo(w, row) {
-  if (!w.gViewWrapper?.search?._wtCtx) {
-    return null;
-  }
-  if (row.dataset.properties?.split(" ").includes("dummy")) {
+  const ctx = w.gViewWrapper?.search?._wtCtx;
+  if (!ctx) {
     return null;
   }
   try {
-    const hdr = w.gDBView.getMsgHdrAt(row._index);
-    const info = conversationInfo(hdr);
-    // Gmail shows the conversation's subject, without "Re:".
-    return info && { ...info, subject: hdr.mime2DecodedSubject };
+    return conversationInfo(w.gDBView.getMsgHdrAt(row._index), ctx.folders);
   } catch (e) {
     return null;
   }
@@ -836,29 +859,18 @@ function markUnread(row, info) {
   }
 }
 
-function decorateCard(w, row) {
-  const info = rowInfo(w, row);
-  if (!info) {
-    row.querySelector(".wt-count")?.remove();
-    return;
-  }
+function decorateCard(w, row, info) {
   row.senderLine.textContent = info.names;
   row.senderLine.title = info.names;
   if (info.subject) {
     row.subjectLine.textContent = info.subject;
   }
   setCount(row.senderLine, info.count);
-  markUnread(row, info);
 }
 
 const PEOPLE_COLUMNS = new Set(["correspondentCol", "senderCol", "recipientCol"]);
 
-function decorateTableRow(w, row) {
-  const info = rowInfo(w, row);
-  if (!info) {
-    row.querySelector(".wt-count")?.remove();
-    return;
-  }
+function decorateTableRow(w, row, info) {
   const subject = row.querySelector(".subjectcol-column .subject-line span");
   if (subject && info.subject) {
     subject.textContent = info.subject;
@@ -881,7 +893,6 @@ function decorateTableRow(w, row) {
   if (!counted && subject) {
     setCount(subject, info.count);
   }
-  markUnread(row, info);
 }
 
 function patchRows(w, state) {
@@ -895,16 +906,39 @@ function patchRows(w, state) {
     }
     patch(state, cls.prototype, "fillRow", orig => {
       return function () {
+        if (hooked.get(w) !== state) {
+          return orig.call(this);
+        }
+        // ThwunderList may wrap fillRow either inside or outside this wrapper.
+        const info = rowInfo(w, this);
+        this.wtLatestHeader = info?.latest;
         orig.call(this);
         try {
-          decorate(w, this);
+          if (!info || this.dataset.properties.split(" ").includes("dummy")) {
+            this.querySelector(".wt-count")?.remove();
+            return;
+          }
+          decorate(w, this, info);
+          markUnread(this, info);
+          if (info.latest) {
+            const date = this.dateLine ?? this.querySelector(".datecol-column");
+            if (date) {
+              date.textContent = rowDate(info.latest);
+            }
+          }
         } catch (e) {
           console.error(e);
         }
       };
     });
   }
-  state.undo.push(() => w.threadTree?.invalidate());
+  state.undo.push(() => {
+    for (const row of w.threadTree.querySelectorAll("tr")) {
+      delete row.wtLatestHeader;
+      row.querySelector(".wt-count")?.remove();
+    }
+    w.threadTree.invalidate();
+  });
 }
 
 /* ---------------------------------------------------------------------------
@@ -1325,27 +1359,28 @@ function wantsConversation(uri) {
   }
 }
 
-/**
- * The conversation of `selected`: one header per message, oldest first.
- * Copies are collapsed, preferring the selected one, then one in the list.
- */
+/** Use the same copy in the list and the reader: selected, then in-folder. */
+function memberHeader(m, selected, listFolders) {
+  if (m.id === selected.messageId) {
+    return selected;
+  }
+  const locs = m.locs
+    .filter(l => !l.hidden)
+    .sort((a, b) => listFolders.has(b.uri) - listFolders.has(a.uri));
+  for (const l of locs) {
+    const hdr = hdrFor(m, l);
+    if (hdr) {
+      return hdr;
+    }
+  }
+  return null;
+}
+
+/** One header per message, oldest first. */
 function conversationHeaders(root, selected, listFolders) {
   const hdrs = [];
   for (const m of root.members) {
-    let hdr = null;
-    if (m.id === selected.messageId) {
-      hdr = selected;
-    } else {
-      const locs = m.locs
-        .filter(l => !l.hidden)
-        .sort((a, b) => listFolders.has(b.uri) - listFolders.has(a.uri));
-      for (const l of locs) {
-        hdr = hdrFor(m, l);
-        if (hdr) {
-          break;
-        }
-      }
-    }
+    const hdr = memberHeader(m, selected, listFolders);
     if (hdr) {
       hdrs.push(hdr);
     }
