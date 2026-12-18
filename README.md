@@ -108,8 +108,9 @@ mbox files on disk are parsed: a message that disappeared fails the test.
   platforms follow.
 - Gmail labels are tested with a real IMAP server holding copies in several
   folders, not against Gmail itself.
-- Thunderbird sorts and filters by the newest message in the list's folders.
-  A reply in Sent can update an Inbox row without moving it.
+- Date sorting uses the newest visible message across folders, including
+  replies in Sent. Filters and other sorts still use the newest message in
+  the list's folders.
 - Lists are flat while the add-on is active (Thunderbird's threads are
   ignored); disabling the add-on restores each folder's own view settings.
 - Undo works like Thunderbird's own operations across folders: one step per

@@ -131,12 +131,15 @@ class ImapTests(ThunderbirdTestCase):
             self.assertEqual(status, "OK")
         result = self.js(f"""
           await waitFor(() => cards()?.some(c => c.id == {q(mid)}), "sent reply in the reader", 10000);
+          await settle();
           const messages = await conversationLoaded();
           const w = about3();
           const row = w.threadTree.getRowAtIndex(w.threadTree.selectedIndex);
-          return [messages.map(c => c.id), row.wtLatestHeader?.messageId, row.querySelector(".wt-count").textContent];
+          return [messages.map(c => c.id), row.wtLatestHeader?.messageId, row.querySelector(".wt-count").textContent,
+                  w.threadTree.selectedIndex, rows().map(r => r.id)];
         """)
-        self.assertEqual(result, [[self.ids["g1"], self.ids["g2"], self.ids["g3"], mid], mid, "4"])
+        self.assertEqual(result, [[self.ids["g1"], self.ids["g2"], self.ids["g3"], mid], mid, "4",
+                                  0, [self.ids["g2"], self.ids["g9"]]])
 
     def test_unified_inbox_with_an_imap_inbox_loads(self):
         # The Unified Inbox searches IMAP folders on the server, which can't

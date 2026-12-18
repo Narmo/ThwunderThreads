@@ -36,6 +36,7 @@ const { setTimeout, clearTimeout } = ChromeUtils.importESModule(
 
 const ADDON_ID = "thwunderthreads@narmo";
 const TERM_ID = "thwunderthreads@narmo#conversationHead";
+const DATE_COLUMN = "thwunderthreads@narmo#conversationDate";
 const FF = Ci.nsMsgFolderFlags;
 // Never part of a conversation.
 const SKIPPED_FOLDERS = FF.Virtual | FF.Drafts | FF.Templates | FF.Queue;
@@ -347,6 +348,42 @@ function isGmailView(viewWrapper) {
   );
 }
 
+const conversationDate = {
+  QueryInterface: ChromeUtils.generateQI(["nsIMsgCustomColumnHandler"]),
+  isString() {
+    return false;
+  },
+  getSortLongForRow(hdr) {
+    const rec = index.recs.get(hdr.messageId);
+    const latest = rec && index.visibleMembers(rec).at(-1);
+    // Thunderbird's numeric sort keys are unsigned 32-bit seconds, not PRTime.
+    return (latest?.date ?? hdr.date) / 1_000_000;
+  },
+};
+
+function sortConversations(view) {
+  const db = view?.dbView;
+  if (
+    !db ||
+    !view.search?._wtCtx ||
+    view.primarySortType != Ci.nsMsgViewSortType.byDate ||
+    db.curCustomColumn == DATE_COLUMN
+  ) {
+    return;
+  }
+  // Keep the wrapper and the folder's saved sort on Date. Only the live DB
+  // view needs the conversation key, including for newly inserted rows.
+  const folder = db.viewFolder;
+  db.viewFolder = null;
+  try {
+    db.addColumnHandler(DATE_COLUMN, conversationDate);
+    db.curCustomColumn = DATE_COLUMN;
+    db.sort(Ci.nsMsgViewSortType.byCustom, view.primarySortOrder);
+  } finally {
+    db.viewFolder = folder;
+  }
+}
+
 const originals = {};
 
 function patchModules() {
@@ -403,6 +440,16 @@ function patchModules() {
     }
     return originals.createView.call(this);
   };
+
+  originals.sort = DBViewWrapper.prototype.sort;
+  DBViewWrapper.prototype.sort = function (...args) {
+    if (this.dbView?.curCustomColumn == DATE_COLUMN) {
+      // Don't carry the private column over as a saved secondary sort.
+      this.dbView.removeColumnHandler(DATE_COLUMN);
+    }
+    originals.sort.apply(this, args);
+    sortConversations(this);
+  };
 }
 
 function unpatchModules() {
@@ -418,6 +465,9 @@ function unpatchModules() {
   }
   if (originals.createView) {
     DBViewWrapper.prototype._createView = originals.createView;
+  }
+  if (originals.sort) {
+    DBViewWrapper.prototype.sort = originals.sort;
   }
 }
 
@@ -558,6 +608,15 @@ function hook3Pane(w) {
   w.document.head.append(link);
   state.undo.push(() => link.remove());
 
+  // Sort the search results before Thunderbird restores the selection.
+  patch(state, w.dbViewWrapperListener, "onMessagesLoaded", orig => {
+    return function (all) {
+      if (all) {
+        sortConversations(w.gViewWrapper);
+      }
+      return orig.call(this, all);
+    };
+  });
   patchRows(w, state);
   patchCommands(w, state);
   patchMessagePane(w, state);
@@ -644,10 +703,14 @@ function observeChange(touched, mutate) {
   const result = mutate();
   const after = result ? [...touched, result] : touched;
   views.forEach((v, i) => {
-    if (core.headsReplaced(before[i], index.headKeys(after, v.ctx))) {
+    const heads = index.headKeys(after, v.ctx);
+    // A reply in Sent can move the Inbox row without replacing its head.
+    if (
+      core.headsReplaced(before[i], heads) ||
+      (before[i].size && heads.size && v.w.gDBView?.curCustomColumn == DATE_COLUMN)
+    ) {
       scheduleRefresh(v.w);
     } else if (before[i].size) {
-      // A reply in Sent changes the Inbox card but not its folder-local head.
       v.w.threadTree?.invalidate();
     }
   });

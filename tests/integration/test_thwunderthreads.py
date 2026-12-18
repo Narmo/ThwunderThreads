@@ -68,8 +68,25 @@ class ListTests(Base):
         self.assertCountEqual(heads, EXPECTED_A_INBOX | {"r9", "invoice"})
         self.shot("unified")
 
-    def test_sent_lists_conversations_with_my_messages(self):
-        self.assertCountEqual(self.heads(SENT_A), ["k2", "l2", "n1", "hike2", "lab3"])
+    def test_sent_sorts_by_latest_message_across_folders(self):
+        # k2 was sent three days ago, but k4 in Inbox is the newest reply.
+        newest_first = ["k2", "lab3", "l2", "n1", "hike2"]
+        self.assertEqual(self.heads(SENT_A), newest_first)
+        result = self.js("""
+          const view = about3().gViewWrapper;
+          view.sortAscending();
+          const ascending = rows().map(r => r.id);
+          view.sort("subjectCol", Ci.nsMsgViewSortOrder.ascending);
+          const subject = view.primarySortColumnId;
+          view.sort("dateCol", Ci.nsMsgViewSortOrder.descending);
+          const info = view.displayedFolder.msgDatabase.dBFolderInfo;
+          return { ascending, subject, descending: rows().map(r => r.id),
+                   dateSaved: info.sortType == Ci.nsMsgViewSortType.byDate };
+        """)
+        self.assertEqual([self.name(i) for i in result["ascending"]], newest_first[::-1])
+        self.assertEqual(result["subject"], "subjectCol")
+        self.assertEqual([self.name(i) for i in result["descending"]], newest_first)
+        self.assertTrue(result["dateSaved"])
 
     def test_list_is_flat_and_sorted_by_newest_message(self):
         result = self.js(f"""
@@ -608,7 +625,9 @@ class LiveTests(Base):
           head.orFlags(Ci.nsMsgMessageFlags.Replied);
           w.threadTree.invalidate();
           await settle();
+          const before = rows().findIndex(m => m.id == head.messageId);
           await copyIn({q(SENT_A)}, {q(message.decode())});
+          await settle();
           const row = await waitFor(() => {{
             const r = w.threadTree.getRowAtIndex(rows().findIndex(m => m.id == head.messageId));
             return r?.querySelector(".wt-count")?.textContent == "5" && r;
@@ -619,8 +638,12 @@ class LiveTests(Base):
           const arrow = w.getComputedStyle(row.querySelector(".state.replied")).display;
           await openFolder({q(SENT_A)});
           const sent = w.threadTree.getRowAtIndex(rows().findIndex(m => m.id == {q(self.ids["k5"])}));
-          return {{ preview, date, replied, arrow, sentDate: sent.dateLine.textContent }};
+          const sentDate = sent.dateLine.textContent;
+          await openFolder({q(INBOX_A)});
+          return {{ preview, date, replied, arrow, sentDate, before, first: rows()[0].id }};
         """)
+        self.assertGreater(result["before"], 0)
+        self.assertEqual(self.name(result["first"]), "k4")
         self.assertEqual(self.name(result["preview"]), "k5")
         self.assertEqual(result["date"], result["sentDate"])
         self.assertTrue(result["replied"])
